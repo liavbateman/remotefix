@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 320x180 TV launcher banner: a remote with a crossed-out button -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#1C1662" android:pathData="M0,0h320v180h-320z" />
+    <path android:fillColor="#3D3591" android:pathData="M140,30h40a10,10 0,0 1,10 10v100a10,10 0,0 1,-10 10h-40a10,10 0,0 1,-10 -10v-100a10,10 0,0 1,10 -10z" />
+    <path android:fillColor="#A184FF" android:pathData="M160,50m-12,0a12,12 0,1 1,24 0a12,12 0,1 1,-24 0" />
+    <path android:fillColor="#FF5C78" android:pathData="M150,85h20v14h-20z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M146,82l3,-3 25,25 -3,3z" />
+    <path android:fillColor="#5FF0B8" android:pathData="M150,112h20v14h-20z" />
+</vector>

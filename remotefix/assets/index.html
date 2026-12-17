@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RemoteFix</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;600;800&display=swap">
+<style>
+  /* 10-foot UI for a 1080p TV (WebView ≈ 960×540 CSS px), in the style of Zapper: navy, one blue accent, a glow on
+     the focused item. Every text goes through t() (assets/i18n.js); Hebrew mirrors the layout by itself (dir=rtl). */
+  :root {
+    --bg: #0b1220; --panel: #111a2c; --panel2: #16223a; --tile: #16223a; --tile-2: #1e2d4b; --line: #22304d;
+    --text: #e9eef8; --muted: #8d9ab3; --accent: #2e6bff; --accent-d: #2f62e6; --focus: #9fbbff;
+    --glow: 0 0 0 2px rgba(159,187,255,.9), 0 8px 26px rgba(46,107,255,.45);
+    --block: #ff6b7a; --block-bg: rgba(255,92,108,.15); --app: #44d19a; --app-bg: rgba(68,209,154,.14); --gold: #ffc266;
+    --font: 'Heebo', 'Roboto', system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; color: var(--text); font-family: var(--font); overflow: hidden;
+    background: radial-gradient(900px 420px at 72% -12%, #1c3266 0%, rgba(28,50,102,0) 70%),
+      radial-gradient(700px 400px at -10% 110%, #11204a 0%, rgba(17,32,74,0) 65%), var(--bg); }
+  body { -webkit-user-select: none; user-select: none; }
+  #tv { width: 960px; height: 540px; position: relative; overflow: hidden; transform-origin: top left; }
+  [dir=rtl] #tv { transform-origin: top right; }
+  main { position: absolute; inset: 0; display: flex; flex-direction: column; }
+
+  /* top bar: brand + status | tabs | last press + pause */
+  header { height: 58px; flex: none; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px;
+    padding: 0 26px; border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .logo { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 19px; letter-spacing: .2px; white-space: nowrap; }
+  .logo i { width: 26px; height: 26px; border-radius: 8px; background: linear-gradient(135deg, #4b83ff, #2a5ce0);
+    box-shadow: 0 4px 12px rgba(58,116,255,.5); display: grid; place-items: center; }
+  .logo i svg { width: 15px; height: 15px; fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font: 600 12.5px var(--font); padding: 3px 10px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--line); color: var(--app); white-space: nowrap; }
+  .status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
+  .status.off { color: var(--block); }
+  .status.paused { color: var(--gold); }
+
+  nav { display: flex; gap: 2px; justify-self: center; }
+  .tab { position: relative; display: flex; align-items: center; gap: 6px; font: 600 14px var(--font); color: var(--muted); background: transparent;
+    border: 0; padding: 7px 10px; border-radius: 10px; white-space: nowrap; }
+  .tab svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+  .tab.on { color: var(--text); }
+  .tab.on::after { content: ''; position: absolute; inset-inline: 10px; bottom: -2px; height: 3px; border-radius: 2px; background: var(--accent); }
+  .tab.focus { background: var(--accent-d); color: #fff; box-shadow: var(--glow); }
+  .tab.focus::after { display: none; }
+  /* long languages (Polish, Russian, Greek…): fitHeader() tightens the bar step by step until nothing is cut off */
+  header.tight1 .tab { font-size: 13px; padding: 7px 8px; gap: 5px; }
+  header.tight1 .tab svg { width: 15px; height: 15px; }
+  header.tight2 .status { font-size: 0; padding: 4px; gap: 0; }
+  header.tight2 .logo { font-size: 17px; }
+
+  .tools { display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-width: 0; }
+  /* the last button pressed: a small badge in the bottom corner (the header has no room for it in every language) */
+  .heard { position: absolute; bottom: 18px; inset-inline-start: 26px; z-index: 15; display: flex; pointer-events: none; }
+  .heard b { display: inline-flex; align-items: center; gap: 6px; max-width: 200px; overflow: hidden; color: var(--text); background: var(--panel2); border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.4);
+    padding: 4px 10px; border-radius: 10px; font-size: 13.5px; font-weight: 600; animation: heard .5s ease; }
+  .heard b i { font-style: normal; font-size: 14px; }
+  .heard bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @keyframes heard { 0% { background: var(--gold); color: #2a1c00; } }
+  .pausebtn { font: 600 13.5px var(--font); color: var(--text); background: var(--panel2); border: 1px solid var(--line); padding: 6px 13px;
+    border-radius: 10px; white-space: nowrap; }
+  .pausebtn.paused { color: #2a1c00; background: var(--gold); border-color: transparent; }
+
+  .scroll { flex: 1; overflow: hidden; position: relative; }
+  .pane { position: absolute; inset: 0; overflow-y: auto; padding: 16px 30px 90px; scroll-behavior: smooth; }
+  .pane::-webkit-scrollbar { display: none; }
+  .hint { color: var(--muted); font-size: 14px; margin: 0 0 6px; max-width: 75ch; }
+  .sec { display: flex; align-items: center; gap: 12px; margin: 16px 0 9px; }
+  .sec h2 { margin: 0; font-size: 12px; font-weight: 800; color: var(--muted); letter-spacing: 1px; text-transform: uppercase; }
+  .sec .mini { font: 600 13px var(--font); color: var(--text); background: var(--panel2); border: 1px solid var(--line); padding: 5px 12px; border-radius: 9px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+
+  /* button tiles */
+  .key { position: relative; height: 92px; border-radius: 14px; background: var(--tile); border: 1px solid var(--line); color: var(--text);
+    font-family: var(--font); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 6px; transition: transform .12s, background .12s; }
+  .key .ic { font-size: 26px; line-height: 1; font-weight: 800; }
+  .key .ic:only-of-type { font-size: 30px; }
+  .key .nm { font-size: 12px; line-height: 1.15; color: var(--muted); text-align: center; max-width: 100%; overflow: hidden;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+  .key .st { font-size: 11.5px; font-weight: 700; padding: 1px 8px; border-radius: 999px; margin-top: 2px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+  .key.block .st { color: var(--block); background: var(--block-bg); }
+  .key.app .st { color: var(--app); background: var(--app-bg); }
+  .key.locked { opacity: .45; }
+  .key.ping { animation: ping .6s ease; }
+  @keyframes ping { 40% { transform: scale(1.08); box-shadow: 0 0 0 3px var(--gold); } }
+  .key.unheard .ic { opacity: .7; }
+
+  [data-f]:focus { outline: none; }
+  [data-f].focus { transform: scale(1.06); box-shadow: var(--glow); z-index: 2; }
+  .key.focus { background: var(--accent-d); border-color: transparent; }
+  .key.focus .nm { color: #dfe7ff; }
+  .key.focus .st { color: #fff; background: rgba(255,255,255,.18); }
+  .tab.focus, .mini.focus, .btn.focus, .pausebtn.focus, .warnline.focus, .add.focus, .red-row .focus, .row.focus, .choice.focus { transform: none; }
+  .mini.focus, .pausebtn.focus { background: var(--accent-d); color: #fff; }
+
+  .btn { font: 600 15px var(--font); color: var(--text); background: var(--panel2); border: 1px solid var(--line); padding: 10px 16px; border-radius: 11px; }
+  .btn.green { color: #fff; background: var(--accent); border-color: transparent; }
+  .btn.focus { background: var(--accent-d); color: #fff; }
+
+  .add { width: 100%; height: 88px; border-radius: 16px; border: 2px dashed rgba(159,187,255,.4); background: rgba(46,107,255,.08); color: var(--text);
+    font: 800 21px var(--font); display: flex; align-items: center; justify-content: center; gap: 14px; margin: 0 0 14px; }
+  .add small { font: 400 14px var(--font); color: var(--muted); }
+  .add.focus { background: var(--accent-d); border-color: transparent; }
+  .add.focus small { color: #dfe7ff; }
+
+  .red-row { display: flex; align-items: center; gap: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 16px; margin-bottom: 10px; }
+  .red-row img { width: 40px; height: 40px; border-radius: 10px; }
+  .red-row .arrow { color: var(--accent); font-size: 22px; font-weight: 800; }
+  .red-row .nm { font-weight: 600; }
+  .red-row .btn { margin-inline-start: auto; }
+  .empty { color: var(--muted); padding: 12px 0; }
+  .warnline { margin: 0 0 10px; padding: 9px 14px; border-radius: 12px; background: rgba(255,194,102,.12); color: var(--gold); font-size: 14px; }
+  .warnline.big { display: block; width: 100%; text-align: start; border: 0; font: 600 15px var(--font); padding: 12px 16px; background: var(--block-bg); color: var(--block); }
+
+  /* settings rows (as in Zapper): label + note on one side, the value on the other */
+  .rows { max-width: 640px; }
+  .row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 13px 16px; margin-bottom: 8px;
+    border-radius: 12px; background: rgba(255,255,255,.035); border: 0; color: var(--text); font: 600 15.5px var(--font); text-align: start; }
+  .row small { display: block; color: var(--muted); font: 400 12.5px var(--font); margin-top: 2px; }
+  .row .val { font-weight: 700; color: var(--gold); white-space: nowrap; }
+  .row.focus { background: var(--accent-d); box-shadow: var(--glow); }
+  .row.focus small { color: #dfe7ff; }
+  .row.focus .val { color: #fff; }
+  .row.static { cursor: default; }
+
+  /* full-screen dialogs: capture, editor, app list */
+  .modal { position: absolute; inset: 0; background: radial-gradient(800px 400px at 70% -10%, #18295a 0%, rgba(24,41,90,0) 70%), var(--bg); display: none; padding: 34px 60px; z-index: 10; }
+  .modal.show { display: block; }
+  .modal h3 { margin: 0 0 14px; font-size: 20px; }
+  .apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px; max-height: 420px; overflow-y: auto; padding: 6px; }
+  .apps::-webkit-scrollbar { display: none; }
+  .appt { height: 104px; background: var(--tile); border: 1px solid var(--line); border-radius: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--text); font: 600 13px var(--font); padding: 6px; }
+  .appt img { width: 48px; height: 48px; border-radius: 12px; }
+  .appt span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .appt.focus { background: var(--accent-d); }
+  .ed-head { display: flex; align-items: center; gap: 18px; margin-bottom: 18px; }
+  .ed-ic { width: 84px; height: 84px; border-radius: 20px; background: var(--panel2); border: 1px solid var(--line); display: grid; place-items: center; font-size: 40px; font-weight: 800; flex: none; }
+  .ed-head h3 { margin: 0 0 4px; font-size: 26px; }
+  .ed-head p { margin: 0; color: var(--muted); font-size: 15px; }
+  .ed-head p b { color: var(--text); }
+  .opts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .opt { height: 120px; border-radius: 16px; background: var(--tile); border: 2px solid transparent; color: var(--text); font: 800 19px var(--font);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 10px; text-align: center; }
+  .opt small { font: 400 13px var(--font); color: var(--muted); }
+  .opt.red { background: linear-gradient(180deg, var(--block-bg), var(--tile)); }
+  .opt.green { background: linear-gradient(180deg, var(--app-bg), var(--tile)); }
+  .opt.cur { border-color: var(--accent); }
+  .opt.focus { background: var(--accent-d); }
+  .opt.focus small { color: #dfe7ff; }
+  .modal .foot { margin-top: 16px; color: var(--muted); font-size: 14px; }
+  .btn.try { margin-top: 14px; }
+  .cap { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 14px; }
+  .cap .big { font-size: 72px; animation: pulse 1.4s ease-in-out infinite; }
+  .cap h3 { font-size: 30px; margin: 0; }
+  .cap p { margin: 0; color: var(--muted); font-size: 16px; max-width: 70ch; }
+  .cap .warn { color: var(--gold); min-height: 22px; }
+  @keyframes pulse { 50% { transform: scale(1.12); opacity: .8; } }
+
+  /* small centred dialog with a list of choices (language), as in Zapper */
+  .modal.small { display: none; background: rgba(6,10,20,.7); place-items: center; padding: 0; }
+  .modal.small.show { display: grid; }
+  .dlg { width: 420px; max-height: 470px; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 20px 18px 16px;
+    box-shadow: 0 30px 80px rgba(0,0,0,.6); display: flex; flex-direction: column; }
+  .dlg h3 { margin: 0 4px 2px; font-size: 19px; }
+  .dlg > p { margin: 0 4px 12px; color: var(--muted); font-size: 13px; }
+  .choices { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
+  .choices::-webkit-scrollbar { display: none; }
+  .choice { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 12px; border: 0; background: transparent;
+    color: var(--text); font: 600 15px var(--font); text-align: start; }
+  .choice b { color: var(--accent); font-size: 16px; }
+  .choice.on { background: var(--panel2); }
+  .choice.focus { background: var(--accent-d); color: #fff; box-shadow: var(--glow); }
+  .choice.focus b { color: #fff; }
+
+  .toast { position: absolute; bottom: 20px; left: 50%; transform: translate(-50%, 24px); opacity: 0; visibility: hidden; background: var(--app); color: #052a1c;
+    font: 800 16px var(--font); padding: 10px 22px; border-radius: 999px; box-shadow: 0 10px 30px rgba(0,0,0,.45);
+    transition: transform .25s, opacity .25s, visibility .25s; z-index: 20; white-space: nowrap; }
+  .toast.show { transform: translate(-50%, 0); opacity: 1; visibility: visible; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div id="tv">
+  <main>
+    <header>
+      <div class="brand">
+        <div class="logo"><i><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="3"/><path d="M12 7v.01M10 12h4"/></svg></i>RemoteFix</div>
+        <span class="status" id="svc"></span>
+      </div>
+      <nav>
+        <button class="tab on" data-tab="mine" data-f data-id="tab-mine"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8-5.3-2.8-5.3 2.8 1-5.8-4.2-4.1 5.9-.9z"/></svg><span data-i18n>My buttons</span></button>
+        <button class="tab" data-tab="keys" data-f data-id="tab-keys"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg><span data-i18n>All buttons</span></button>
+        <button class="tab" data-tab="redir" data-f data-id="tab-redir"><svg viewBox="0 0 24 24"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg><span data-i18n>When an app opens</span></button>
+        <button class="tab" data-tab="settings" data-f data-id="tab-settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg><span data-i18n>Settings</span></button>
+      </nav>
+      <div class="tools"><button class="pausebtn" id="pause" data-f data-id="pause"></button></div>
+    </header>
+    <div class="scroll">
+      <section class="pane" id="mine"></section>
+      <section class="pane" id="keys" hidden></section>
+      <section class="pane" id="redir" hidden></section>
+      <section class="pane" id="settings" hidden></section>
+    </div>
+  </main>
+  <div class="modal" id="modal"></div>
+  <div class="heard" id="heard"></div>
+  <div class="toast" id="toast" role="status"></div>
+</div>
+
+<script>
+// On a PC there is no Android bridge: load the demo data instead (same page, fake TV)
+if (!window.Android) document.write('<script src="mock.js"><\/script>');
+</script>
+<script src="i18n.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ---------- language: i18n.js holds the translations, keyed by the English text (missing → English) ----------
+// '' = the TV's own language. Names are shown in their own language and script.
+const UI_LANGS = [['en', 'English'], ['he', 'עברית'], ['es', 'Español'], ['pl', 'Polski'], ['ru', 'Русский'], ['sv', 'Svenska'], ['fr', 'Français'], ['el', 'Ελληνικά']];
+const RTL_LANGS = ['he', 'ar', 'fa', 'ur']; // written right to left: the whole layout mirrors
+let LANG = 'en';
+/** t('Now: {app}', { app }) → the text in the chosen language, with the values filled in */
+function t(s, v) {
+  let r = (window.I18N && I18N[LANG] && I18N[LANG][s]) || s;
+  if (v) for (const k in v) r = r.split('{' + k + '}').join(v[k]);
+  return r;
+}
+const isRtl = () => RTL_LANGS.includes(LANG);
+const arrow = () => (isRtl() ? '←' : '→'); // "goes to", pointing the way the text reads
+const systemLang = () => { const l = (navigator.language || 'en').slice(0, 2).toLowerCase(); return l === 'iw' ? 'he' : UI_LANGS.some((x) => x[0] === l) ? l : 'en'; };
+const langName = (code) => (UI_LANGS.find((l) => l[0] === code) || UI_LANGS[0])[1];
+function applyLang() {
+  LANG = S.lang && UI_LANGS.some((l) => l[0] === S.lang) ? S.lang : systemLang();
+  document.documentElement.lang = LANG;
+  document.documentElement.dir = isRtl() ? 'rtl' : 'ltr';
+  document.querySelectorAll('[data-i18n]').forEach((el) => { el.dataset.i18n = el.dataset.i18n || el.textContent; el.textContent = t(el.dataset.i18n); });
+}
+
+const GROUPS = [['digits', 'Numbers'], ['special', 'Special buttons'], ['media', 'Media and channels'], ['other', 'More buttons it learned'], ['nav', 'Navigation — always works']];
+let S = null, APPS = null, tab = 'mine';
+// what the modal shows: null | { kind: 'capture' } | { kind: 'edit', codes } | { kind: 'apps', cb, back } | { kind: 'choice', … }
+let dlg = null;
+
+const appName = (pkg) => ((APPS || []).find((a) => a.pkg === pkg) || {}).name || pkg.split('.').pop();
+const keyName = (k) => (k.group === 'digits' ? k.label : t(k.label));
+const ruleText = (k) => k.protected ? '🔒 ' + t('Protected') : !k.rule ? t('Normal') : k.rule === 'block' ? t('Disabled') : arrow() + ' ' + appName(k.rule.slice(4));
+const ruleClass = (k) => k.protected ? 'locked' : !k.rule ? '' : k.rule === 'block' ? 'block' : 'app';
+const keyOf = (code) => S.keys.find((x) => x.code === code);
+
+function load() { S = JSON.parse(Android.state()); if (!APPS) APPS = JSON.parse(Android.apps()); }
+
+const tile = (k, mode) => `<button class="key ${ruleClass(k)} ${k.seen ? '' : 'unheard'}" data-f data-id="${mode}${k.code}" data-code="${k.code}" data-mode="${mode}">
+  <span class="ic">${k.icon}</span>${k.group === 'digits' ? '' : `<span class="nm">${esc(keyName(k))}</span>`}<span class="st">${esc(ruleText(k))}</span></button>`;
+
+// ---------- rendering (keeps the focused element focused) ----------
+function render() {
+  fit();
+  const keep = document.querySelector('.focus');
+  const keepId = keep && keep.dataset.id;
+  $('svc').textContent = t(!S.serviceOn ? 'Off' : S.paused ? 'Paused' : 'Active');
+  $('svc').className = 'status' + (!S.serviceOn ? ' off' : S.paused ? ' paused' : '');
+  $('pause').textContent = S.paused ? '▶️ ' + t('Resume') : '⏸️ ' + t('Pause');
+  $('pause').classList.toggle('paused', !!S.paused);
+
+  const mine = S.keys.filter((k) => k.rule && !k.protected);
+  $('mine').innerHTML =
+    (S.serviceOn ? '' : `<button class="warnline big" data-f data-id="svcfix" data-svcfix="1">⚠️ ${t('RemoteFix is off — buttons are not changed. Press here to turn it on in the Accessibility settings')}</button>`) +
+    (S.logsOk === false ? `<p class="warnline">⚠️ ${t("The Netflix and mic buttons can't be caught: a permission given once from the computer (READ_LOGS) is missing.")}</p>` : '') +
+    `<button class="add" data-f data-id="add" data-add="1">➕ ${t('Add a button')} <small>${t('then press the button you want to change on the remote')}</small></button>` +
+    (mine.length ? `<div class="sec"><h2>${t('Buttons I changed ({n}) — press to edit', { n: mine.length })}</h2></div><div class="grid">${mine.map((k) => tile(k, 'edit')).join('')}</div>`
+      : `<p class="empty">${esc(t("You haven't changed any button yet. Press \"Add a button\" to start."))}</p>`);
+
+  $('keys').innerHTML = `<p class="hint">${t('Press a button to choose what it does.')}</p>` +
+    GROUPS.map(([g, title]) => {
+      const keys = S.keys.filter((k) => k.group === g);
+      if (!keys.length) return '';
+      return `<div class="sec"><h2>${t(title)}</h2>${g === 'digits' ? `<button class="mini" data-f data-id="alldigits" data-all="digits">${t('Change all numbers together')}</button>` : ''}</div>
+        <div class="grid">${keys.map((k) => tile(k, 'select')).join('')}</div>`;
+    }).join('');
+
+  $('redir').innerHTML = `<p class="hint">${t('When an app opens (from anywhere, even the home screen), RemoteFix opens another app instead.')}</p>` +
+    (S.redirects.length ? S.redirects.map((r) => `<div class="red-row"><img src="${(APPS.find((a) => a.pkg === r.from) || {}).icon || ''}" alt=""><span class="nm">${esc(r.fromName)}</span>
+      <span class="arrow">${arrow()}</span><img src="${(APPS.find((a) => a.pkg === r.to) || {}).icon || ''}" alt=""><span class="nm">${esc(r.toName)}</span>
+      <button class="btn" data-f data-id="del-${r.from}" data-del="${r.from}">🗑️ ${t('Delete')}</button></div>`).join('') : `<p class="empty">${t('No redirects.')}</p>`) +
+    `<button class="btn green" data-f data-id="newred" data-new="1">➕ ${t('New redirect')}</button>`;
+
+  $('settings').innerHTML = `<div class="rows">
+    <button class="row" data-f data-id="set-lang" data-set="lang"><span>${t('Language')}<small>${t('Menus and button names')}</small></span>
+      <span class="val">${S.lang ? langName(S.lang) : t('TV language') + ' · ' + langName(LANG)}</span></button>
+    <button class="row" data-f data-id="set-svc" data-svcfix="1"><span>${t('RemoteFix service')}<small>${t('Opens the Accessibility settings')}</small></span>
+      <span class="val">${t(!S.serviceOn ? 'Off' : S.paused ? 'Paused' : 'Active')}</span></button>
+    <div class="row static"><span>${t('Version')}</span><span class="val" dir="ltr">${esc(Android.version ? Android.version() : '')}</span></div>
+  </div>`;
+
+  fitHeader();
+  // the focused element survives: same element if it still exists (modal), else the re-drawn one with the same id
+  if (keep && keep.isConnected && visible(keep)) focus(keep, true);
+  else focus(document.querySelector(`[data-id="${keepId}"]`), true);
+}
+// tighten the top bar only as much as this language needs (the brand is the part that would get cut)
+function fitHeader() {
+  const h = document.querySelector('header'), b = document.querySelector('.brand');
+  h.classList.remove('tight1', 'tight2');
+  for (const c of ['tight1', 'tight2']) { if (b.scrollWidth <= b.clientWidth + 1) break; h.classList.add(c); }
+}
+function refresh() { load(); applyLang(); render(); }
+window.refresh = refresh;
+
+function ping(code) {
+  for (const el of document.querySelectorAll(`[data-code="${code}"]`)) { el.classList.remove('ping'); void el.offsetWidth; el.classList.add('ping'); }
+}
+
+// ---------- remote presses (sent by the service while this screen is open) ----------
+window.onRemoteKey = (code) => {
+  let k = keyOf(code);
+  if (!k) { load(); k = keyOf(code); render(); } // a button we did not know joins the list
+  if (!k) return;
+  $('heard').innerHTML = `<b title="${esc(t('Pressed now'))}"><i>${k.icon}</i><bdi>${esc(keyName(k))}</bdi></b>`; // the last button pressed
+  if (k.protected) {
+    if (dlg && dlg.kind === 'capture') $('capWarn').textContent = t('Arrows, OK, Back and Home always work — press another button');
+    return; // navigation: never re-draw, so the focus stays where it is
+  }
+  ping(code);
+  if (dlg && dlg.kind === 'capture') openEditor(code);
+};
+
+// ---------- dialogs ----------
+function showDlg(d, html, small) {
+  dlg = d;
+  $('modal').innerHTML = html;
+  $('modal').className = 'modal show' + (small ? ' small' : '');
+  focus($('modal').querySelector('.cur, .choice.on') || $('modal').querySelector('[data-f]'));
+}
+function closeDlg() { $('modal').className = 'modal'; $('modal').innerHTML = ''; dlg = null; }
+
+function startCapture() {
+  showDlg({ kind: 'capture' }, `<div class="cap"><div class="big">🎯</div><h3>${t('Press the button on the remote now')}</h3>
+    <p>${t('The button you press is caught here, then you choose what it does.')}</p><p class="warn" id="capWarn"></p>
+    <button class="btn" data-f data-id="capcancel" data-close="1">↩️ ${t('Cancel')}</button></div>`);
+  // no press after 15 s: probably a button the remote sends straight to the TV (power, sometimes volume) — say so instead of waiting forever
+  const mine = dlg;
+  setTimeout(() => { if (dlg === mine && !$('capWarn').textContent) $('capWarn').textContent = t("Nothing caught? Some buttons (like power, sometimes volume) go from the remote straight to the TV, and RemoteFix can't see them."); }, 15000);
+}
+
+// one button, or several edited together (codes = array, e.g. all the numbers)
+function openEditor(codes) {
+  codes = [].concat(codes);
+  const keys = codes.map(keyOf).filter((k) => k && !k.protected);
+  if (!keys.length) return;
+  const k = keys[0], many = keys.length > 1;
+  const same = keys.every((x) => (x.rule || '') === (k.rule || ''));
+  const r = same ? k.rule || '' : '?';
+  const now = esc(same ? ruleText(k) : t('Varies between the buttons'));
+  const app = r.startsWith('app:') ? esc(appName(r.slice(4))) : '';
+  showDlg({ kind: 'edit', codes: keys.map((x) => x.code) }, `<div class="ed-head"><span class="ed-ic">${many ? '#' : k.icon}</span><div>
+      <h3>${many ? t('All numbers ({n})', { n: keys.length }) : esc(keyName(k))}</h3>
+      <p>${t(many ? 'What will these buttons do? Now: <b>{now}</b>' : 'What will this button do? Now: <b>{now}</b>', { now })}</p></div></div>
+    <div class="opts">
+      <button class="opt ${!r ? 'cur' : ''}" data-f data-id="ed-normal" data-ed="normal">↩️ ${t('Leave it normal')}<small>${t('Does what it always does')}</small></button>
+      <button class="opt red ${r === 'block' ? 'cur' : ''}" data-f data-id="ed-block" data-ed="block">🚫 ${t('Disable the button')}<small>${t('Does nothing')}</small></button>
+      <button class="opt green ${app ? 'cur' : ''}" data-f data-id="ed-app" data-ed="app">${isRtl() ? '⬅️' : '➡️'} ${t('Another app')}<small>${app ? t('Now: {app}', { app }) : t('Choose which')}</small></button>
+    </div>
+    ${app ? `<button class="btn try" data-f data-id="ed-try" data-try="${r.slice(4)}">▶️ ${t('Try it now: open {app}', { app })}</button>` : ''}
+    ${k.code === 265 || k.code === 219 ? `<p class="foot">📡 ${esc(t('The streamer handles this button itself, and RemoteFix catches it from the system log. "Disable" = nothing happens ({why}).', { why: t(k.code === 219 ? 'the voice assistant closes at once' : 'when Netflix is disabled on the TV') }))}</p>` : ''}
+    <p class="foot">${t('Back = close without changes')}</p>`);
+}
+
+// apps already used by a rule or redirect come first (with a ★), then the rest in alphabetical order of the chosen language
+function sortedApps() {
+  const used = new Set([...S.keys.filter((k) => k.rule && k.rule.startsWith('app:')).map((k) => k.rule.slice(4)),
+    ...S.redirects.flatMap((r) => [r.from, r.to])]);
+  const byName = (a, b) => a.name.localeCompare(b.name, LANG);
+  return [...APPS.filter((a) => used.has(a.pkg)).sort(byName).map((a) => ({ ...a, star: true })), ...APPS.filter((a) => !used.has(a.pkg)).sort(byName)];
+}
+
+// "when <from> opens, open <to> instead": two app lists; Back in the second one returns to the first
+function newRedirect() {
+  pickApp(t('When this app opens…'), (from) => pickApp(t('…{app} — open instead:', { app: esc(appName(from)) }), (to) => {
+    Android.setRedirect(from, to);
+    closeDlg();
+    refresh();
+    focus(document.querySelector('[data-id="newred"]')); // not the new row's delete button: one more OK would erase it
+    toast(t('Saved ✓ {from} → {to}', { from: appName(from), to: appName(to) }));
+  }, newRedirect));
+}
+
+// back = what Back does here (the editor this picker was opened from); without it Back closes the dialog
+function pickApp(title, cb, back) {
+  showDlg({ kind: 'apps', cb, back }, `<h3>${title}</h3><div class="apps">${sortedApps().map((a) => `<button class="appt" data-f data-id="app-${a.pkg}" data-pkg="${a.pkg}"><img src="${a.icon}" alt=""><span>${a.star ? '★ ' : ''}${esc(a.name)}</span></button>`).join('')}</div>
+    <p class="foot">${t(back ? 'Back = previous step' : 'Back = cancel')}</p>`);
+}
+
+// a small list of choices (the language); each name is shown in its own language and direction
+function pickLang() {
+  const opts = [['', t('TV language') + ' · ' + langName(systemLang())], ...UI_LANGS];
+  showDlg({ kind: 'choice', back: null }, `<div class="dlg"><h3>${t('Language')}</h3><p>${t('Menus and button names')}</p><div class="choices">${opts.map(([code, name]) =>
+    `<button class="choice ${code === (S.lang || '') ? 'on' : ''}" data-f data-id="lang-${code || 'tv'}" data-lang="${code}"><span ${code ? `lang="${code}" dir="${RTL_LANGS.includes(code) ? 'rtl' : 'ltr'}"` : ''}>${esc(name)}</span><b>${code === (S.lang || '') ? '✓' : ''}</b></button>`).join('')}</div></div>`, true);
+}
+
+function saveRule(codes, rule) {
+  Android.setRule(JSON.stringify(codes), rule);
+  closeDlg();
+  refresh();
+  const el = document.querySelector(`#${tab} [data-code="${codes[0]}"]`) || document.querySelector('[data-id="add"]');
+  focus(el);
+  ping(codes[0]);
+  const k = keyOf(codes[0]);
+  toast(t('Saved ✓ {what}: {rule}', { what: codes.length > 1 ? t('All numbers') : k.group === 'digits' ? t('Number {n}', { n: k.label }) : keyName(k), rule: ruleText(k) }));
+}
+
+let toastTimer = 0;
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2200);
+}
+
+window.onBack = () => {
+  if (dlg && dlg.back) { dlg.back(); return true; }
+  if (dlg) {
+    const code = dlg.codes && dlg.codes[0], wasLang = dlg.kind === 'choice';
+    closeDlg();
+    focus((wasLang && document.querySelector('[data-id="set-lang"]')) || document.querySelector(`#${tab} [data-code="${code}"]`) || document.querySelector('[data-id="add"]') || firstFocusable());
+    return true;
+  }
+  return false;
+};
+
+function setTab(name) {
+  tab = name;
+  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+  for (const p of ['mine', 'keys', 'redir', 'settings']) $(p).hidden = p !== name;
+  render();
+}
+
+function activate(el) {
+  if (!el) return;
+  const d = el.dataset;
+  if (d.close) { closeDlg(); return focus(document.querySelector('[data-id="add"]')); }
+  if (d.pkg && dlg && dlg.kind === 'apps') { const cb = dlg.cb; return cb(d.pkg); }
+  if (d.lang != null && dlg && dlg.kind === 'choice') {
+    Android.setLang(d.lang);
+    closeDlg();
+    refresh(); // the whole screen changes language (and direction) at once
+    return focus(document.querySelector('[data-id="set-lang"]'));
+  }
+  if (d.ed && dlg && dlg.kind === 'edit') {
+    const codes = dlg.codes, k = keyOf(codes[0]);
+    const title = codes.length > 1 ? t('All numbers') : `${k.icon} ${esc(keyName(k))}`;
+    if (d.ed === 'app') return pickApp(t('{title} — which app?', { title }), (pkg) => saveRule(codes, 'app:' + pkg), () => openEditor(codes));
+    return saveRule(codes, d.ed === 'block' ? 'block' : '');
+  }
+  if (d.try) return Android.openApp(d.try);
+  if (d.add) return startCapture();
+  if (d.tab) return setTab(d.tab);
+  if (d.set === 'lang') return pickLang();
+  if (d.svcfix) return Android.openAccessibility();
+  if (el.id === 'pause') { Android.setPaused(!S.paused); refresh(); return toast(S.paused ? '⏸️ ' + t('Paused: all buttons work normally') : '▶️ ' + t('RemoteFix is on again')); }
+  if (d.all === 'digits') return openEditor(S.keys.filter((k) => k.group === 'digits').map((k) => k.code));
+  if (d.del) { Android.setRedirect(d.del, ''); refresh(); focus(document.querySelector('[data-id="newred"]')); return toast(t('Deleted ✓ {app} opens normally again', { app: appName(d.del) })); }
+  if (d.new) return newRedirect();
+  if (d.code) {
+    const k = keyOf(+d.code);
+    if (k.protected) return;
+    return openEditor(k.code);
+  }
+}
+
+// ---------- D-pad navigation: move to the nearest focusable element in that direction ----------
+function visible(el) {
+  if (!el || el.offsetParent === null || el.closest('[hidden]')) return false;
+  if ($('modal').classList.contains('show')) return !!el.closest('#modal'); // a dialog traps the focus
+  return true;
+}
+const focusables = () => [...document.querySelectorAll('[data-f]')].filter(visible);
+const firstFocusable = () => focusables().find((e) => e.dataset.add || e.dataset.code) || focusables()[0];
+function focus(el, quiet) {
+  if (el && !visible(el)) el = null;
+  if (!el && quiet) return;
+  el = el || firstFocusable();
+  if (!el) return;
+  document.querySelectorAll('.focus').forEach((x) => x.classList.remove('focus'));
+  el.classList.add('focus');
+  el.scrollIntoView({ block: 'nearest' });
+}
+function move(dir) {
+  const cur = document.querySelector('.focus');
+  if (!cur || !visible(cur)) return focus(firstFocusable());
+  const a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+  let best = null, bestD = Infinity;
+  for (const el of focusables()) {
+    if (el === cur) continue;
+    const b = el.getBoundingClientRect(), bx = b.left + b.width / 2, by = b.top + b.height / 2, dx = bx - ax, dy = by - ay;
+    const ok = dir === 'up' ? dy < -8 : dir === 'down' ? dy > 8 : dir === 'left' ? dx < -8 : dx > 8;
+    if (!ok) continue;
+    // prefer elements in the same column (up/down) or row (left/right): their edges overlap sideways. A wide element
+    // straight above (➕ Add a button) then always wins, and left/right never slips into the next row.
+    const gap = (a1, a2, b1, b2) => Math.max(0, b1 - a2, a1 - b2);
+    const vert = dir === 'up' || dir === 'down';
+    const main = vert ? Math.abs(dy) : Math.abs(dx), side = vert ? gap(a.left, a.right, b.left, b.right) : gap(a.top, a.bottom, b.top, b.bottom);
+    if (!vert && side > 0) continue; // left/right stays in its row: at the end of a row it stops instead of jumping away
+    const dist = (side === 0 ? 0 : 100000) + main + side * 2.5 + (vert ? Math.abs(dx) : Math.abs(dy)) * 0.01;
+    if (dist < bestD) { bestD = dist; best = el; }
+  }
+  if (best) focus(best);
+}
+document.addEventListener('keydown', (e) => {
+  const map = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+  if (map[e.key]) { e.preventDefault(); move(map[e.key]); }
+  else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(document.querySelector('.focus')); }
+  else if (e.key === 'Escape' || e.key === 'Backspace') { e.preventDefault(); window.onBack(); }
+});
+document.addEventListener('click', (e) => { const el = e.target.closest('[data-f]'); if (el) { focus(el); activate(el); } });
+
+// fit the 960×540 "TV" into whatever window shows it (the real TV is exactly that size)
+function fit() { $('tv').style.transform = `scale(${Math.min(innerWidth / 960, innerHeight / 540)})`; }
+addEventListener('resize', fit);
+load();
+applyLang();
+fit();
+setTab('mine');
+focus(firstFocusable());
+</script>
+</body>
+</html>
