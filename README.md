@@ -1,4 +1,6 @@
-# RemoteFix
+<p align="center"><img src="docs/icon.svg" width="128" alt="RemoteFix icon"></p>
+<h1 align="center">RemoteFix</h1>
+<p align="center"><img src="docs/banner.svg" width="480" alt="RemoteFix banner on the Android TV home screen"></p>
 
 A small Android TV app that blocks or remaps buttons on the remote, with no limit on how many. It was built for the TiVo Stream 4K, because the popular remapping app only lets free users change two buttons.
 
